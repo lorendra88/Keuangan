@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#14453d">
+<title>Buku Kas &amp; Hutang</title>
+<style>
+:root{--bg:#eef3f1;--card:#fff;--ink:#14231f;--mute:#5d706a;--brand:#14453d;--in:#127a4b;--out:#b3362c;--line:#d5e0dc;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1a17;--card:#182622;--ink:#e6f0ec;--mute:#93a8a1;--in:#4fce92;--out:#ff8a7e;--line:#2b3d37;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:0 14px 40px}
+header{background:var(--brand);color:#fff;margin:0 -14px;padding:22px 18px}
+header b{display:block;font-size:2.1rem;font-variant-numeric:tabular-nums}
+.sum{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line)}
+.sum div{padding:12px 4px}.sum strong{display:block;font-size:1.15rem}
+h2{font-size:1.05rem;margin:24px 0 8px}
+input,select,button{width:100%;font:inherit;padding:12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);margin-bottom:8px}
+button{background:var(--brand);color:#fff;border:0;font-weight:600}
+button:disabled{opacity:.5}
+li{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+li span{flex:1;min-width:0;overflow-wrap:anywhere}small{display:block;color:var(--mute)}
+li button{width:auto;margin:0;padding:4px 10px;background:none;color:var(--out)}
+ul{list-style:none;margin:0;padding:0}.in{color:var(--in)}.out{color:var(--out)}
+#msg{position:sticky;top:0;background:var(--card);padding:8px;text-align:center}#msg:empty{display:none}
+</style>
+</head>
+<body>
+<main>
+<header>Saldo kas<b id="saldo">Rp0</b></header>
+<div id="msg" role="status"></div>
+<div class="sum">
+<div>Pemasukan bulan ini<strong class="in" id="masuk">Rp0</strong></div>
+<div>Pengeluaran bulan ini<strong class="out" id="keluar">Rp0</strong></div>
+<div>Sisa hutang<strong class="out" id="hutang">Rp0</strong></div>
+</div>
+
+<h2>Catat transaksi</h2>
+<form id="f">
+<select id="jenis"><option>Pemasukan</option><option>Pengeluaran</option><option>Hutang</option><option>Bayar hutang</option></select>
+<input id="nama" placeholder="Nama / sumber (mis. Gaji, Budi)" list="names" required>
+<datalist id="names"></datalist>
+<input id="nominal" inputmode="numeric" placeholder="Nominal (Rp)" required>
+<input id="tanggal" type="date" required>
+<input id="catatan" placeholder="Catatan (boleh kosong)">
+<button id="save">Simpan</button>
+</form>
+
+<h2>Hutang per nama</h2><ul id="debts"></ul>
+<h2>Riwayat</h2><ul id="list"></ul>
+
+<details id="set"><summary>Pengaturan koneksi</summary>
+<input id="url" placeholder="URL Web App (akhiran /exec)">
+<input id="pin" type="password" placeholder="PIN">
+<button id="conn" type="button">Hubungkan</button>
+</details>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const rp=n=>(n<0?'-':'')+'Rp'+Math.abs(n).toLocaleString('id-ID');
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return''}};
+const put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+let pending=uid();
+$('url').value=get('url');$('pin').value=get('pin');$('tanggal').value=today();
+
+async function api(data){
+  if(!$('url').value){$('set').open=true;$('msg').textContent='Isi URL dan PIN di Pengaturan koneksi (paling bawah).';return false}
+  $('msg').textContent='Memproses…';$('save').disabled=true;
+  try{
+    const res=await fetch($('url').value.trim(),{method:'POST',body:JSON.stringify({...data,pin:$('pin').value})});
+    const j=await res.json();
+    if(!j.ok)throw new Error(j.error);
+    render(j.rows);$('msg').textContent='';return true;
+  }catch(e){$('msg').textContent='Gagal: '+e.message+'. Cek koneksi, URL, dan PIN.';return false}
+  finally{$('save').disabled=false}
+}
+
+function item(title,sub,amount,cls,del){
+  const li=document.createElement('li'),s=document.createElement('span'),m=document.createElement('small'),b=document.createElement('b');
+  s.textContent=title;m.textContent=sub;s.append(m);b.textContent=amount;b.className=cls;li.append(s,b);
+  if(del){const x=document.createElement('button');x.textContent='✕';x.ariaLabel='Hapus';x.onclick=del;li.append(x)}
+  return li;
+}
+
+function render(rows){
+  let saldo=0,masuk=0,keluar=0;const debts={},bulan=today().slice(0,7);
+  for(const [,tgl,jenis,nama,n] of rows){
+    const now=tgl.startsWith(bulan);
+    if(jenis==='Pemasukan'){saldo+=n;if(now)masuk+=n}
+    else if(jenis!=='Hutang'){saldo-=n;if(now)keluar+=n}
+    if(jenis==='Hutang'||jenis==='Bayar hutang'){
+      const k=nama.trim().toLowerCase();
+      debts[k]=debts[k]||{nama:nama.trim(),sisa:0};
+      debts[k].sisa+=jenis==='Hutang'?n:-n;
+    }
+  }
+  const d=Object.values(debts).filter(x=>x.sisa!==0);
+  $('saldo').textContent=rp(saldo);$('masuk').textContent=rp(masuk);$('keluar').textContent=rp(keluar);
+  $('hutang').textContent=rp(d.reduce((a,x)=>a+Math.max(x.sisa,0),0));
+  $('debts').replaceChildren(...d.map(x=>item(x.nama,x.sisa>0?'Belum lunas':'Kelebihan bayar',rp(Math.abs(x.sisa)),x.sisa>0?'out':'in')));
+  if(!d.length)$('debts').textContent='Tidak ada hutang tercatat.';
+  $('list').replaceChildren(...[...rows].sort((a,b)=>b[1].localeCompare(a[1])).slice(0,100).map(([id,tgl,jenis,nama,n,c])=>
+    item(nama,[jenis,tgl,c].filter(Boolean).join(', '),rp(n),jenis==='Pemasukan'?'in':'out',
+      ()=>{if(confirm('Hapus '+nama+' '+rp(n)+'?'))api({aksi:'hapus',id})})));
+  $('names').replaceChildren(...[...new Set(rows.map(r=>r[3]))].map(v=>new Option(v)));
+}
+
+$('f').onsubmit=async e=>{
+  e.preventDefault();
+  const nominal=Number($('nominal').value.replace(/\D/g,''));
+  if(!nominal){$('msg').textContent='Nominal harus lebih dari 0.';return}
+  // id tetap sama saat dicoba ulang, supaya data tidak dobel
+  if(await api({aksi:'tambah',id:pending,tanggal:$('tanggal').value,jenis:$('jenis').value,nama:$('nama').value.trim(),nominal,catatan:$('catatan').value.trim()})){
+    pending=uid();$('nama').value=$('nominal').value=$('catatan').value='';
+  }
+};
+$('conn').onclick=async()=>{if(await api({aksi:'list'})){put('url',$('url').value.trim());put('pin',$('pin').value);$('set').open=false}};
+api({aksi:'list'});
+</script>
+</body>
+</html>
